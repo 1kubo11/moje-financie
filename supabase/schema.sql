@@ -45,6 +45,13 @@ create table if not exists public.settings (
   updated_at    timestamptz not null default now()
 );
 
+-- ---------- Prístup pre prihláseného používateľa ----------
+-- Nové Supabase projekty nedávajú prístup k tabuľkám automaticky.
+-- Ktoré riadky smie vidieť, aj tak určuje Row Level Security nižšie.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.categories, public.transactions, public.settings to authenticated;
+revoke all on public.categories, public.transactions, public.settings from anon;
+
 -- ---------- Row Level Security: každý vidí len svoje dáta ----------
 alter table public.categories   enable row level security;
 alter table public.transactions enable row level security;
