@@ -1,0 +1,132 @@
+-- =====================================================================
+-- Moje financie – databázová schéma (Supabase / PostgreSQL)
+-- Spusti celý súbor v Supabase: SQL Editor → New query → Run.
+-- Skript je možné spustiť opakovane (nič nezmaže).
+-- =====================================================================
+
+-- ---------- Kategórie ----------
+create table if not exists public.categories (
+  id            uuid primary key default gen_random_uuid(),
+  user_id       uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  wallet        text not null check (wallet in ('rodina','zivnost','stavba','investicie')),
+  kind          text not null default 'vydavok' check (kind in ('vydavok','prijem')),
+  name          text not null check (char_length(name) between 1 and 60),
+  icon          text not null default '📁',
+  monthly_budget numeric(12,2) check (monthly_budget is null or monthly_budget >= 0),
+  sort          int not null default 0,
+  created_at    timestamptz not null default now()
+);
+create index if not exists categories_user_idx on public.categories(user_id, wallet);
+
+-- ---------- Pohyby (transakcie) ----------
+create table if not exists public.transactions (
+  id            uuid primary key default gen_random_uuid(),
+  user_id       uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  wallet        text not null check (wallet in ('rodina','zivnost','stavba','investicie')),
+  type          text not null check (type in ('vydavok','prijem')),
+  amount        numeric(12,2) not null check (amount > 0),
+  date          date not null default current_date,
+  category_id   uuid references public.categories(id) on delete set null,
+  note          text,
+  counterparty  text,                          -- protistrana (pre import výpisov)
+  source        text not null default 'manual' check (source in ('manual','import','receipt','recurring')),
+  import_hash   text,                          -- detekcia duplicít pri importe
+  receipt_path  text,                          -- cesta k fotke bločku v Storage
+  created_at    timestamptz not null default now()
+);
+create index if not exists transactions_user_date_idx on public.transactions(user_id, date desc);
+create unique index if not exists transactions_import_hash_uq
+  on public.transactions(user_id, import_hash) where import_hash is not null;
+
+-- ---------- Nastavenia (napr. rozpočet stavby) ----------
+create table if not exists public.settings (
+  user_id       uuid primary key default auth.uid() references auth.users(id) on delete cascade,
+  build_budget  numeric(12,2),
+  updated_at    timestamptz not null default now()
+);
+
+-- ---------- Row Level Security: každý vidí len svoje dáta ----------
+alter table public.categories   enable row level security;
+alter table public.transactions enable row level security;
+alter table public.settings     enable row level security;
+
+drop policy if exists "own categories"   on public.categories;
+drop policy if exists "own transactions" on public.transactions;
+drop policy if exists "own settings"     on public.settings;
+
+create policy "own categories" on public.categories
+  for all using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+create policy "own transactions" on public.transactions
+  for all using (user_id = auth.uid()) with check (
+    user_id = auth.uid()
+    and (category_id is null or exists (
+      select 1 from public.categories c where c.id = category_id and c.user_id = auth.uid()))
+  );
+
+create policy "own settings" on public.settings
+  for all using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+-- ---------- Predvolené kategórie (zavolá appka pri prvom prihlásení) ----------
+create or replace function public.seed_default_categories()
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+begin
+  if uid is null then
+    raise exception 'Neprihlásený používateľ';
+  end if;
+  if exists (select 1 from categories where user_id = uid) then
+    return;
+  end if;
+
+  insert into categories (user_id, wallet, kind, name, icon, sort) values
+    -- Rodina / osobné
+    (uid,'rodina','vydavok','Jedlo a potraviny','🛒',1),
+    (uid,'rodina','vydavok','Bývanie a energie','💡',2),
+    (uid,'rodina','vydavok','Auto – nafta','⛽',3),
+    (uid,'rodina','vydavok','Auto – servis','🔧',4),
+    (uid,'rodina','vydavok','Auto – poistenie','🚙',5),
+    (uid,'rodina','vydavok','Deti','🧸',6),
+    (uid,'rodina','vydavok','Oblečenie','👕',7),
+    (uid,'rodina','vydavok','Zdravie','💊',8),
+    (uid,'rodina','vydavok','Zábava','🎉',9),
+    (uid,'rodina','vydavok','Darčeky','🎁',10),
+    (uid,'rodina','vydavok','Predplatné','📺',11),
+    (uid,'rodina','vydavok','Ubytovanie v Nemecku','🏨',12),
+    (uid,'rodina','vydavok','Iné','📦',13),
+    (uid,'rodina','prijem','Prevod zo živnosti','💶',20),
+    (uid,'rodina','prijem','Iný príjem','➕',21),
+    -- Živnosť
+    (uid,'zivnost','prijem','Príjmy od Martec SK','💼',1),
+    (uid,'zivnost','prijem','Iné príjmy','➕',2),
+    (uid,'zivnost','vydavok','Poistenie','🛡️',10),
+    (uid,'zivnost','vydavok','Nafta / cestovanie','⛽',11),
+    (uid,'zivnost','vydavok','Náradie a materiál','🧰',12),
+    (uid,'zivnost','vydavok','Sociálna poisťovňa','🏛️',13),
+    (uid,'zivnost','vydavok','Zdravotná poisťovňa','🏥',14),
+    (uid,'zivnost','vydavok','Telefón','📱',15),
+    (uid,'zivnost','vydavok','Účtovníctvo','🧾',16),
+    (uid,'zivnost','vydavok','Iné','📦',17),
+    -- Stavba domu Poloma
+    (uid,'stavba','vydavok','Elektro','⚡',1),
+    (uid,'stavba','vydavok','Voda / kúrenie','🚿',2),
+    (uid,'stavba','vydavok','Podlahy','🪵',3),
+    (uid,'stavba','vydavok','Steny a zateplenie','🧱',4),
+    (uid,'stavba','vydavok','Svietidlá','💡',5),
+    (uid,'stavba','vydavok','Materiál','🏗️',6),
+    (uid,'stavba','vydavok','Remeselníci','👷',7),
+    (uid,'stavba','vydavok','Iné','📦',8),
+    -- Investície a sporenie
+    (uid,'investicie','vydavok','XTB','📈',1),
+    (uid,'investicie','vydavok','Finax','📊',2),
+    (uid,'investicie','vydavok','Sporiaci účet','🏦',3),
+    (uid,'investicie','prijem','Výber z investícií','↩️',10);
+end;
+$$;
+
+grant execute on function public.seed_default_categories() to authenticated;
