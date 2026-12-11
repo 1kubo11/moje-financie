@@ -32,15 +32,19 @@ npm install
 npm run dev               # otvor adresu, ktorú vypíše (aj z telefónu v rovnakej Wi-Fi)
 ```
 
-### 3. Zverejnenie na internete (aby fungovala na telefóne)
-Najjednoduchšie cez **Vercel** alebo **Netlify** (zadarmo):
-1. Nahraj priečinok do GitHub repozitára.
-2. Na vercel.com → *Add New Project* → vyber repozitár (Vite sa rozpozná sám).
-3. V *Environment Variables* pridaj `VITE_SUPABASE_URL` a `VITE_SUPABASE_ANON_KEY`.
-4. *Deploy*. Dostaneš adresu typu `https://moje-financie.vercel.app`.
+### 3. Zverejnenie na GitHub Pages (rovnako ako Deň po dni a Agoge)
+Appka sa po každom nahratí do vetvy `main` sama zostaví a zverejní na
+**https://1kubo11.github.io/moje-financie/**.
+
+Raz treba nastaviť v repozitári na GitHube:
+1. **Settings → Pages → Source:** zvoľ **GitHub Actions**.
+2. **Settings → Secrets and variables → Actions → záložka Variables → New repository variable**:
+   - `VITE_SUPABASE_URL` = Project URL zo Supabase
+   - `VITE_SUPABASE_ANON_KEY` = anon public kľúč zo Supabase
+3. **Actions → Zostavenie a nasadenie na GitHub Pages → Run workflow** (alebo nahraj ľubovoľnú zmenu).
 
 Anon kľúč je verejný – bezpečnosť zabezpečuje Row Level Security v databáze (každý vidí len svoje riadky)
-a vypnutá registrácia.
+a vypnutá registrácia. Tvoje dáta sú v Supabase, nie na GitHube.
 
 ### 4. Pridanie na plochu telefónu
 - **Android (Chrome):** otvor adresu → menu ⋮ → *Pridať na plochu* / *Inštalovať aplikáciu*.

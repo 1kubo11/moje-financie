@@ -2,7 +2,15 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
+/**
+ * Na GitHub Pages beží appka v podpriečinku s názvom repozitára,
+ * napr. https://1kubo11.github.io/moje-financie/. Cesta sa odvodí automaticky.
+ */
+const repositoryName = process.env.GITHUB_REPOSITORY?.split('/')[1];
+const base = process.env.APP_BASE ?? (repositoryName ? `/${repositoryName}/` : '/');
+
 export default defineConfig({
+  base,
   plugins: [
     react(),
     VitePWA({
@@ -13,8 +21,8 @@ export default defineConfig({
         short_name: 'Financie',
         description: 'Prehľad rodinných financií, živnosti, stavby a investícií',
         lang: 'sk',
-        start_url: '/',
-        scope: '/',
+        start_url: base,
+        scope: base,
         display: 'standalone',
         orientation: 'portrait',
         background_color: '#0f172a',
@@ -26,9 +34,8 @@ export default defineConfig({
         ],
       },
       workbox: {
-        navigateFallback: '/index.html',
-        // dáta zo Supabase sa nikdy necachujú – vždy idú priamo zo servera
-        navigateFallbackDenylist: [/^\/auth/],
+        // dáta zo Supabase sa necachujú – vždy idú priamo zo servera
+        navigateFallback: `${base}index.html`,
       },
     }),
   ],
