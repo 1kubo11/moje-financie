@@ -31,11 +31,16 @@ jobs:
         run: npm ci
 
       - name: Zostavenie aplikácie (kontrola typov + build)
-        # adresa a verejný kľúč Supabase sa berú z Settings → Secrets and variables → Actions → Variables
+        # adresa a verejný kľúč Supabase: Settings → Secrets and variables → Actions (Variables alebo Secrets)
         env:
-          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
-        run: npm run build
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
+            echo "::error::Chýba VITE_SUPABASE_URL alebo VITE_SUPABASE_ANON_KEY (Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+          npm run build
 
       - uses: actions/configure-pages@v6
 
