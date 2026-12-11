@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest';
+import { deriveKey, suggest, type Rule } from './categorize';
+import { detectDelimiter, detectHeaderRow, fingerprints, guessMapping, mapRows, parseAmountCell, parseCsv, parseDateCell, decodeText } from './parse';
+import type { Category } from '../types';
+
+describe('sumy', () => {
+  it.each([
+    ['1 234,56', 1234.56], ['-12,50', -12.5], ['12,50-', -12.5], ['−7,10 EUR', -7.1], ['1.234,56', 1234.56],
+    ['1,234.56', 1234.56], ['-45.9', -45.9], ['(5,00)', -5], ['+300,00', 300], ['1.234', 1234], ['0,5', 0.5],
+    ['2 500', 2500], ['abc', null], ['', null],
+  ])('%s → %s', (inp, out) => expect(parseAmountCell(inp)).toBe(out));
+  it('čísla z Excelu', () => expect(parseAmountCell(-1234.5678)).toBe(-1234.57));
+});
+
+describe('dátumy', () => {
+  it.each([
+    ['05.12.2026', '2026-12-05'], ['5.1.2026', '2026-01-05'], ['2026-12-05', '2026-12-05'], ['05/12/2026', '2026-12-05'],
+    ['05.12.2026 14:33', '2026-12-05'], ['31.02.2026', null], ['5. 12. 2026', '2026-12-05'], ['05.12.26', '2026-12-05'], ['Suma', null],
+  ])('%s → %s', (inp, out) => expect(parseDateCell(inp)).toBe(out));
+  it('Excel', () => {
+    expect(parseDateCell(new Date(Date.UTC(2026, 11, 5)))).toBe('2026-12-05');
+    expect(parseDateCell(46361)).toBe('2026-12-05');
+  });
+});
+
+describe('CSV', () => {
+  const csv = 'Číslo účtu;SK12 3456\n\nDátum;Suma;Mena;Protistrana;Popis\n05.12.2026;-12,50;EUR;SHELL SLOVAKIA;"Platba kartou; SHELL"\n04.12.2026;4 200,00;EUR;MARTEC SK s.r.o.;Faktúra 11/2026\n';
+  it('oddeľovač a úvodzovky', () => {
+    expect(detectDelimiter(csv)).toBe(';');
+    const g = parseCsv(csv);
+    expect(g[2][4]).toBe('Platba kartou; SHELL');
+  });
+  it('hlavička, stĺpce, riadky', () => {
+    const g = parseCsv(csv);
+    const h = detectHeaderRow(g);
+    expect(h).toBe(1);
+    const m = guessMapping(g[h]);
+    expect(m.date).toBe(0); expect(m.amount).toBe(1); expect(m.counterparty).toBe(3); expect(m.description).toBe(4);
+    const { rows, errors } = mapRows(g, h, m);
+    expect(errors).toBe(0);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ date: '2026-12-05', amount: -12.5, counterparty: 'SHELL SLOVAKIA' });
+  });
+  it('dva stĺpce debet/kredit', () => {
+    const g = parseCsv('Datum,Debet,Kredit,Popis\n2026-12-01,"10,00",,Kava\n2026-12-02,,"500,00",Vyplata\n');
+    const m = guessMapping(g[0]);
+    expect(m.amount).toBeNull();
+    const { rows } = mapRows(g, 0, m);
+    expect(rows.map((r) => r.amount)).toEqual([-10, 500]);
+  });
+  it('Windows-1250', () => {
+    const bytes = new Uint8Array([0x9e, 0x69, 0x76, 0x6e, 0x6f, 0x9d]); // "živnoť"
+    expect(decodeText(bytes.buffer)).toBe('živnoť');
+  });
+  it('rovnaké pohyby v jeden deň majú rôzny odtlačok, opakovaný import rovnaký', async () => {
+    const r = { index: 1, date: '2026-12-05', amount: -2.5, description: 'Káva', counterparty: '' };
+    const a = await fingerprints([r, { ...r, index: 2 }]);
+    const b = await fingerprints([r, { ...r, index: 2 }]);
+    expect(a[0]).not.toBe(a[1]);
+    expect(a).toEqual(b);
+  });
+});
+
+describe('triedenie', () => {
+  const cat = (id: string, wallet: any, name: string, kind: any = 'vydavok'): Category => ({ id, wallet, kind, name, icon: '', monthly_budget: null, sort: 0 });
+  const cats = [
+    cat('nafta', 'rodina', 'Auto – nafta'), cat('znafta', 'zivnost', 'Nafta / cestovanie'), cat('jedlo', 'rodina', 'Jedlo a potraviny'),
+    cat('xtb', 'investicie', 'XTB'), cat('martec', 'zivnost', 'Príjmy od Martec SK', 'prijem'), cat('naradie', 'zivnost', 'Náradie a materiál'),
+  ];
+  const byId = new Map(cats.map((c) => [c.id, c]));
+  it('vstavané návrhy', () => {
+    expect(suggest({ description: 'Platba kartou SHELL 1234 Muenchen', counterparty: '', amount: -80 }, [], cats, byId, 'rodina').categoryId).toBe('nafta');
+    expect(suggest({ description: 'SHELL', counterparty: '', amount: -80 }, [], cats, byId, 'zivnost').categoryId).toBe('znafta');
+    expect(suggest({ description: 'XTB S.A. vklad', counterparty: '', amount: -300 }, [], cats, byId, 'rodina')).toMatchObject({ categoryId: 'xtb', wallet: 'investicie' });
+    expect(suggest({ description: 'Faktura', counterparty: 'MARTEC SK s.r.o.', amount: 4200 }, [], cats, byId, 'rodina').categoryId).toBe('martec');
+    expect(suggest({ description: 'Molnár Peter', counterparty: '', amount: -20 }, [], cats, byId, 'rodina').categoryId).toBeNull();
+  });
+  it('pravidlá majú prednosť a dlhšie vyhráva', () => {
+    const rules: Rule[] = [
+      { id: '1', pattern: 'shell', category_id: 'naradie', action: 'category' },
+      { id: '2', pattern: 'kaufland', category_id: 'jedlo', action: 'category' },
+      { id: '3', pattern: 'prevod medzi', category_id: null, action: 'skip' },
+    ];
+    expect(suggest({ description: 'SHELL', counterparty: '', amount: -5 }, rules, cats, byId, 'rodina')).toMatchObject({ categoryId: 'naradie', source: 'rule' });
+    expect(suggest({ description: 'Prevod medzi účtami', counterparty: '', amount: -500 }, rules, cats, byId, 'rodina').skip).toBe(true);
+    // pravidlo s výdavkovou kategóriou sa nepoužije na príjem
+    expect(suggest({ description: 'Kaufland vratka', counterparty: '', amount: 5 }, rules, cats, byId, 'rodina').categoryId).toBeNull();
+  });
+  it('kľúč pre nové pravidlo', () => {
+    expect(deriveKey('Platba kartou SHELL 5678 MUENCHEN', '')).toBe('shell');
+    expect(deriveKey('Nákup: KAUFLAND 2140 Martin', '')).toBe('kaufland');
+    expect(deriveKey('', 'Dr.Max lekáreň')).toBe('dr max');
+    expect(deriveKey('Faktúra 11/2026', 'MARTEC SK s.r.o.')).toBe('martec');
+    expect(deriveKey('12345', '')).toBe('');
+  });
+});

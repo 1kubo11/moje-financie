@@ -10,6 +10,7 @@ import { Transactions } from './screens/Transactions';
 import { Budgets } from './screens/Budgets';
 import { Settings } from './screens/Settings';
 import { AddTransaction } from './components/AddTransaction';
+import { ImportFlow } from './import/ImportFlow';
 
 type Tab = 'domov' | 'pohyby' | 'rozpocty' | 'nastavenia';
 
@@ -58,6 +59,7 @@ function Main() {
   const [wallet, setWalletState] = useState<WalletFilter>(lsGet('walletFilter', 'spolu') as WalletFilter);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Transaction | null>(null);
+  const [importing, setImporting] = useState(false);
 
   const setWallet = (w: WalletFilter) => {
     setWalletState(w);
@@ -74,7 +76,7 @@ function Main() {
         {tab === 'domov' && (
           <Dashboard month={month} setMonth={setMonth} wallet={wallet} setWallet={setWallet} onEdit={setEditing} onShowAll={() => setTab('pohyby')} />
         )}
-        {tab === 'pohyby' && <Transactions wallet={wallet} setWallet={setWallet} onEdit={setEditing} />}
+        {tab === 'pohyby' && <Transactions wallet={wallet} setWallet={setWallet} onEdit={setEditing} onImport={() => setImporting(true)} />}
         {tab === 'rozpocty' && <Budgets month={month} setMonth={setMonth} wallet={wallet} setWallet={setWallet} />}
         {tab === 'nastavenia' && <Settings />}
       </main>
@@ -94,6 +96,7 @@ function Main() {
 
       {adding && <AddTransaction onClose={() => setAdding(false)} />}
       {editing && <AddTransaction editing={editing} onClose={() => setEditing(null)} />}
+      {importing && <ImportFlow onClose={() => setImporting(false)} />}
     </div>
   );
 }

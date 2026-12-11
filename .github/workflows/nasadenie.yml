@@ -30,6 +30,9 @@ jobs:
       - name: Inštalácia závislostí
         run: npm ci
 
+      - name: Testy (čítanie výpisov, triedenie)
+        run: npm test
+
       - name: Zostavenie aplikácie (kontrola typov + build)
         # adresa a verejný kľúč Supabase: Settings → Secrets and variables → Actions (Variables alebo Secrets)
         env:

@@ -8,10 +8,11 @@ import { WALLETS, type Transaction, type TxType, type WalletFilter } from '../ty
 
 type Preset = 'mesiac' | 'minuly' | 'rok' | 'vlastne';
 
-export function Transactions({ wallet, setWallet, onEdit }: {
+export function Transactions({ wallet, setWallet, onEdit, onImport }: {
   wallet: WalletFilter;
   setWallet: (w: WalletFilter) => void;
   onEdit: (t: Transaction) => void;
+  onImport: () => void;
 }) {
   const { categories, catById } = useData();
   const cm = monthRange(currentMonth());
@@ -66,7 +67,10 @@ export function Transactions({ wallet, setWallet, onEdit }: {
 
   return (
     <div className="screen">
-      <h1 className="screen-title">Pohyby</h1>
+      <div className="title-row">
+        <h1 className="screen-title">Pohyby</h1>
+        <button className="btn small-btn" onClick={onImport}>⬆️ Import výpisu</button>
+      </div>
       <input className="input search" type="search" placeholder="🔍 Hľadať (poznámka, kategória, suma…)" value={q} onChange={(e) => setQ(e.target.value)} />
       <WalletChips value={wallet} onChange={(w) => { setWallet(w); setCat(''); }} />
 

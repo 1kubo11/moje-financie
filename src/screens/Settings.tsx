@@ -5,6 +5,7 @@ import { WalletChips } from '../components/WalletChips';
 import { fmtDate, todayIso } from '../format';
 import { supabase } from '../supabase';
 import { WALLETS, walletById, type Category, type TxType, type WalletId } from '../types';
+import { RulesManager } from '../import/RulesManager';
 
 type Theme = 'system' | 'light' | 'dark';
 
@@ -73,6 +74,8 @@ export function Settings() {
 
       <CategoryManager />
 
+      <RulesManager />
+
       <section className="card">
         <h3>Záloha</h3>
         <p className="muted small">Stiahne všetky pohyby do CSV súboru (otvoríš v Exceli).</p>
@@ -84,7 +87,7 @@ export function Settings() {
         <p className="muted small">Prihlásený ako {session.user.email}</p>
         <button className="btn danger block" onClick={() => supabase.auth.signOut()}>Odhlásiť sa</button>
       </section>
-      <p className="muted small center">Moje financie · verzia 0.1</p>
+      <p className="muted small center">Moje financie · verzia 0.2</p>
     </div>
   );
 }

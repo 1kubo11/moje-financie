@@ -12,6 +12,11 @@ React + Vite, dáta v Supabase (prihlásenie + PostgreSQL s Row Level Security).
 - Rozpočty: mesačný limit ku kategórii, zelená / oranžová (nad 80 %) / červená (nad 100 %)
 - Zoznam pohybov s vyhľadávaním a filtrom (dátum, suma, kategória, typ, peňaženka), úprava a mazanie
 - Tmavý režim, záloha všetkých pohybov do CSV (pre slovenský Excel)
+- **Import výpisov z banky** (Pohyby → ⬆️ Import výpisu): CSV aj Excel (.xlsx), aj staršie exporty vo Windows-1250
+  - pri prvom výpise z banky priradíš stĺpce (dátum, suma alebo výdavky/príjmy zvlášť, popis, protistrana), formát sa zapamätá
+  - duplicity: pohyby z predchádzajúceho importu sa preskočia, ručne zadané s rovnakou sumou v ten deň sa odškrtnú
+  - kategórie sa navrhnú podľa tvojich pravidiel a známych obchodníkov (XTB, Finax, Martec, čerpacie stanice, obchody, energie…)
+  - z tvojich opráv vznikajú pravidlá; nájdeš ich v Nastavenia → Import výpisov → Pravidlá triedenia
 
 **Ako sa počíta „Zostáva“:** príjmy − výdavky − odložené. Pohyby v peňaženke Investície sa nepočítajú
 ako výdavok, ale ako „odložené“ (podklad pre mieru sporenia).
@@ -21,6 +26,7 @@ ako výdavok, ale ako „odložené“ (podklad pre mieru sporenia).
 ### 1. Supabase
 1. Na https://supabase.com vytvor bezplatný projekt (región napr. Frankfurt).
 2. **SQL Editor → New query** → vlož celý obsah súboru `supabase/schema.sql` → **Run**.
+   (Ak si databázu zakladal pred importom výpisov, spusti ešte `supabase/02_import.sql`.)
 3. **Authentication → Users → Add user → Create new user** – zadaj svoj e-mail a heslo, zaškrtni *Auto Confirm User*.
 4. **Authentication → Sign In / Providers → Email**: vypni **Allow new users to sign up**, aby si nikto iný nemohol vytvoriť účet.
 5. **Project Settings → API**: skopíruj *Project URL* a *anon public* kľúč.
@@ -59,7 +65,7 @@ src/components/          formulár pohybu, graf, výber mesiaca/peňaženky…
 ```
 
 ## Ďalšie kroky
-1. Import výpisov z banky (CSV/Excel, priradenie stĺpcov pre banku, duplicity, pravidlá kategórií)
+1. ~~Import výpisov z banky~~ ✅
 2. Fotka bločku s AI (Supabase Storage + Edge Function)
 3. Sporiace ciele
 4. Prehľad Stavby (rozpočet stavby – tabuľka `settings` je už pripravená), Živnosť po mesiacoch + export, Ročný prehľad
