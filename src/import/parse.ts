@@ -94,7 +94,7 @@ function validDate(y: number, m: number, d: number): string | null {
 }
 
 /** Dátum z bunky → YYYY-MM-DD alebo null */
-export function parseDateCell(c: Cell): string | null {
+export function parseDateCell(c: Cell, fallbackYear?: number): string | null {
   if (c === null || c === undefined || c === '') return null;
   if (c instanceof Date) {
     if (isNaN(c.getTime())) return null;
@@ -114,6 +114,9 @@ export function parseDateCell(c: Cell): string | null {
   if (m) return validDate(+m[1], +m[2], +m[3]);
   m = s.match(/^(\d{1,2})\s*[./-]\s*(\d{1,2})\s*[./-]\s*(\d{2,4})(?!\d)/);
   if (m) return validDate(+m[3], +m[2], +m[1]);
+  // "05.12." bez roka (niektoré PDF výpisy) – rok sa doplní z ostatných dátumov vo výpise
+  m = s.match(/^(\d{1,2})\.\s?(\d{1,2})\.?(?:\s|$)/);
+  if (m && fallbackYear) return validDate(fallbackYear, +m[2], +m[1]);
   return null;
 }
 
@@ -155,6 +158,13 @@ const nonEmpty = (r: Cell[]) => r.filter((c) => cellText(c) !== '').length;
 
 /** Odhad riadku s hlavičkou (výpisy majú často nad tabuľkou info o účte) */
 export function detectHeaderRow(grid: Grid): number {
+  // 1. riadok, ktorý má stĺpec s dátumom aj so sumou podľa názvu
+  for (let i = 0; i < Math.min(grid.length, 80); i++) {
+    const names = grid[i].map((c) => normalize(cellText(c)));
+    const has = (keys: (keyof Mapping)[]) => names.some((n) => n.length < 40 && GUESS.some(([k, re]) => keys.includes(k) && re.test(n)));
+    if (has(['date']) && has(['amount', 'debit', 'credit'])) return i;
+  }
+  // 2. inak prvý "textový" riadok so šírkou tabuľky
   const counts = grid.slice(0, 200).map(nonEmpty);
   const freq = new Map<number, number>();
   counts.filter((c) => c >= 2).forEach((c) => freq.set(c, (freq.get(c) || 0) + 1));
@@ -230,13 +240,33 @@ export interface ParsedRow {
   counterparty: string;
 }
 
-export function mapRows(grid: Grid, headerRow: number, m: Mapping): { rows: ParsedRow[]; errors: number } {
+/** Najčastejší rok medzi úplnými dátumami v súbore */
+function commonYear(grid: Grid): number | undefined {
+  const f = new Map<number, number>();
+  for (const r of grid) for (const c of r) {
+    const d = parseDateCell(c);
+    if (d) f.set(+d.slice(0, 4), (f.get(+d.slice(0, 4)) || 0) + 1);
+  }
+  const best = [...f.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (best) return best;
+  // rok spomenutý kdekoľvek v texte (napr. "Výpis 12/2026"), inak aktuálny
+  for (const r of grid) for (const c of r) {
+    const m = cellText(c).match(/\b(20[2-9]\d)\b/);
+    if (m) return +m[1];
+  }
+  return new Date().getFullYear();
+}
+
+export function mapRows(grid: Grid, headerRow: number, m: Mapping, opts: { continuation?: boolean } = {}): { rows: ParsedRow[]; errors: number } {
   const rows: ParsedRow[] = [];
   let errors = 0;
+  const year = commonYear(grid);
+  const headerSig = grid[headerRow] ? headerSignature(grid[headerRow]) : '';
+  let lastIdx = -10, extra = 0;
   for (let i = headerRow + 1; i < grid.length; i++) {
     const r = grid[i];
     if (nonEmpty(r) === 0) continue;
-    const date = m.date >= 0 ? parseDateCell(r[m.date] ?? null) : null;
+    const date = m.date >= 0 ? parseDateCell(r[m.date] ?? null, year) : null;
     let amount: number | null = null;
     if (m.amount !== null) amount = parseAmountCell(r[m.amount] ?? null);
     else {
@@ -247,10 +277,24 @@ export function mapRows(grid: Grid, headerRow: number, m: Mapping): { rows: Pars
     }
     if (amount !== null && m.invert) amount = -amount;
     if (!date || amount === null || amount === 0) {
+      // PDF: popis pohybu často pokračuje na ďalšom riadku bez dátumu a sumy
+      if (opts.continuation && !date && amount === null && i === lastIdx + 1 && extra < 3 && headerSignature(r) !== headerSig) {
+        const text = r.map((c) => cellText(c)).filter(Boolean).join(' ').replace(/\s+/g, ' ');
+        const prev = rows[rows.length - 1];
+        const footer = /\d{1,2}\.\s?\d{1,2}\.\s?\d{2,4}|zostatok|stav uctu|saldo|stand am|kontostand|strana|seite|page|spolu|celkom|obrat|sucet|summe|total/i;
+        if (prev && text.length <= 140 && !footer.test(text)) {
+          prev.description = prev.description ? `${prev.description} ${text}` : text;
+          lastIdx = i;
+          extra++;
+          continue;
+        }
+      }
       // súčtové riadky a pätičky výpisu ticho preskočíme, chybu počítame len ak riadok vyzerá ako pohyb
       if (date || amount) errors++;
       continue;
     }
+    lastIdx = i;
+    extra = 0;
     const pick = (k: number | null) => (k === null ? '' : cellText(r[k] ?? null).replace(/\s+/g, ' '));
     const description = [pick(m.description), pick(m.description2)].filter(Boolean).join(' · ');
     rows.push({ index: i, date, amount, description, counterparty: pick(m.counterparty) });

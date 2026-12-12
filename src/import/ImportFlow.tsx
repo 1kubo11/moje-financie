@@ -9,6 +9,7 @@ import {
   cellText, decodeText, detectHeaderRow, emptyMapping, fingerprints, guessMapping, headerSignature, mapRows, parseCsv,
   type Grid, type Mapping, type ParsedRow,
 } from './parse';
+import { linesToColumnGrid, linesToGapGrid, readPdfLines, type PdfLine } from './pdf';
 
 export interface BankProfile {
   id: string;
@@ -46,6 +47,7 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
   const [err, setErr] = useState<string | null>(null);
 
   const [grid, setGrid] = useState<Grid | null>(null);
+  const [pdfLines, setPdfLines] = useState<PdfLine[] | null>(null); // pri PDF sa tabuľka skladá podľa hlavičky
   const [fileName, setFileName] = useState('');
   const [profile, setProfile] = useState<BankProfile | null>(null);
   const [bankName, setBankName] = useState('');
@@ -91,39 +93,59 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
     setErr(null);
     setBusy('Čítam súbor…');
     try {
-      let g: Grid;
       const name = f.name.toLowerCase();
       if (name.endsWith('.xls') && !name.endsWith('.xlsx')) {
-        throw new Error('Starý formát .xls neviem prečítať. V banke stiahni výpis ako CSV alebo .xlsx (prípadne ho v Exceli ulož ako .xlsx).');
+        throw new Error('Starý formát .xls neviem prečítať. V banke stiahni výpis ako CSV, .xlsx alebo PDF (prípadne ho v Exceli ulož ako .xlsx).');
       }
-      if (name.endsWith('.xlsx')) {
-        const { readSheet } = await import('read-excel-file/browser');
-        g = (await readSheet(f)) as Grid;
+      // base = tabuľka na odhad hlavičky, makeGrid(h) = tabuľka so stĺpcami podľa hlavičky h
+      let base: Grid;
+      let makeGrid: (h: number) => Grid;
+      let lines: PdfLine[] | null = null;
+      if (name.endsWith('.pdf') || f.type === 'application/pdf') {
+        setBusy('Čítam PDF…');
+        lines = await readPdfLines(await f.arrayBuffer());
+        if (lines.length < 3) {
+          throw new Error('V PDF som nenašiel text – výpis je asi naskenovaný ako obrázok. Stiahni ho z internetbankingu znova (PDF, CSV alebo Excel).');
+        }
+        const pl = lines;
+        base = linesToGapGrid(pl);
+        makeGrid = (h) => linesToColumnGrid(pl, h);
       } else {
-        g = parseCsv(decodeText(await f.arrayBuffer()));
+        let g: Grid;
+        if (name.endsWith('.xlsx')) {
+          const { readSheet } = await import('read-excel-file/browser');
+          g = (await readSheet(f)) as Grid;
+        } else {
+          g = parseCsv(decodeText(await f.arrayBuffer()));
+        }
+        g = g.filter((r) => r.some((c) => cellText(c) !== ''));
+        base = g;
+        makeGrid = () => g;
       }
-      g = g.filter((r) => r.some((c) => cellText(c) !== ''));
-      if (g.length < 2) throw new Error('V súbore som nenašiel žiadne riadky s pohybmi.');
-      setGrid(g);
+      if (base.length < 2) throw new Error('V súbore som nenašiel žiadne riadky s pohybmi.');
+      setPdfLines(lines);
       setFileName(f.name);
 
       // poznám už túto banku?
-      const known = profiles.find((p) => g[p.header_row] && headerSignature(g[p.header_row]) === p.header_signature)
-        ?? (() => {
-          const h = detectHeaderRow(g);
-          return profiles.find((p) => headerSignature(g[h]) === p.header_signature);
-        })();
+      const sig = (h: number) => {
+        const gg = makeGrid(h);
+        return gg[h] ? headerSignature(gg[h]) : '';
+      };
+      const detected = detectHeaderRow(base);
+      const known = profiles.find((p) => sig(p.header_row) === p.header_signature) ?? profiles.find((p) => sig(detected) === p.header_signature);
+      const hKnown = known && sig(known.header_row) === known.header_signature ? known.header_row : detected;
+      const g = makeGrid(hKnown);
+      setGrid(g);
+      const isPdf = !!lines;
       if (known) {
-        const h = g[known.header_row] && headerSignature(g[known.header_row]) === known.header_signature ? known.header_row : detectHeaderRow(g);
-        applyProfile(known, h);
-        await buildReview(g, h, known.mapping, known.default_wallet);
+        applyProfile(known, hKnown);
+        await buildReview(g, hKnown, known.mapping, known.default_wallet, isPdf);
         toast(`Rozpoznaný formát: ${known.name}`);
       } else {
-        const h = detectHeaderRow(g);
         setProfile(null);
         setBankName('');
-        setHeaderRow(h);
-        useMapping(guessMapping(g[h]));
+        setHeaderRow(hKnown);
+        useMapping(guessMapping(g[hKnown] ?? []));
         setDefaultWallet((lsGet('lastWallet', 'rodina') as WalletId) || 'rodina');
         setStep('map');
       }
@@ -150,7 +172,18 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
 
   /* ---------- 2. Priradenie stĺpcov ---------- */
 
-  const preview = useMemo(() => (grid && step === 'map' ? mapRows(grid, headerRow, mapping) : null), [grid, headerRow, mapping, step]);
+  const preview = useMemo(
+    () => (grid && step === 'map' ? mapRows(grid, headerRow, mapping, { continuation: !!pdfLines }) : null),
+    [grid, headerRow, mapping, step, pdfLines],
+  );
+
+  function changeHeader(h: number) {
+    if (!grid) return;
+    const g = pdfLines ? linesToColumnGrid(pdfLines, h) : grid;
+    if (pdfLines) setGrid(g);
+    setHeaderRow(h);
+    useMapping(guessMapping(g[h] ?? []));
+  }
   const mappingOk = mapping.date >= 0 && (mapping.amount !== null || mapping.debit !== null || mapping.credit !== null);
 
   async function saveMapping() {
@@ -178,16 +211,16 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
     const saved = res.data as BankProfile;
     setProfile(saved);
     setProfiles((ps) => [saved, ...ps.filter((p) => p.id !== saved.id)]);
-    await buildReview(grid, headerRow, mapping, defaultWallet);
+    await buildReview(grid, headerRow, mapping, defaultWallet, !!pdfLines);
     setBusy(null);
   }
 
   /* ---------- 3. Kontrola ---------- */
 
-  async function buildReview(g: Grid, h: number, m: Mapping, wallet: WalletId) {
+  async function buildReview(g: Grid, h: number, m: Mapping, wallet: WalletId, isPdf: boolean) {
     setBusy('Hľadám duplicity a triedim…');
     try {
-      const { rows } = mapRows(g, h, m);
+      const { rows } = mapRows(g, h, m, { continuation: isPdf });
       if (!rows.length) throw new Error('Vo výpise som nenašiel žiadne pohyby.');
       const hashes = await fingerprints(rows);
       const dates = rows.map((r) => r.date).sort();
@@ -375,13 +408,13 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
         {step === 'pick' && (
           <>
             <div className="card">
-              <p style={{ marginTop: 0 }}>Stiahni si v internetbankingu výpis pohybov ako <b>CSV</b> alebo <b>Excel (.xlsx)</b> a vyber ho tu.</p>
+              <p style={{ marginTop: 0 }}>Stiahni si v internetbankingu výpis pohybov ako <b>PDF</b>, <b>CSV</b> alebo <b>Excel (.xlsx)</b> a vyber ho tu.</p>
               <ul className="muted small hint-list">
                 <li>Pri prvom výpise z banky mi ukážeš, ktorý stĺpec je dátum, suma a popis. Zapamätám si to.</li>
                 <li>Pohyby, ktoré už v appke sú, rozpoznám a nepridám ich druhýkrát.</li>
                 <li>Kategórie navrhnem sám, ty ich len skontroluješ. Z tvojich opráv sa učím.</li>
               </ul>
-              <input ref={fileRef} type="file" accept=".csv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+              <input ref={fileRef} type="file" accept=".csv,.txt,.xlsx,.pdf,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
               <button className="btn primary block big" disabled={!!busy || !!loadErr} onClick={() => fileRef.current?.click()}>
                 📄 Vybrať súbor
               </button>
@@ -422,8 +455,8 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
               <div className="stepper">
                 <span>Hlavička tabuľky je na riadku <b>{headerRow + 1}</b></span>
                 <span>
-                  <button className="icon-btn" disabled={headerRow === 0} onClick={() => { setHeaderRow(headerRow - 1); useMapping(guessMapping(grid[headerRow - 1])); }}>−</button>
-                  <button className="icon-btn" disabled={headerRow >= grid.length - 2} onClick={() => { setHeaderRow(headerRow + 1); useMapping(guessMapping(grid[headerRow + 1])); }}>+</button>
+                  <button className="icon-btn" disabled={headerRow === 0} onClick={() => changeHeader(headerRow - 1)}>−</button>
+                  <button className="icon-btn" disabled={headerRow >= grid.length - 2} onClick={() => changeHeader(headerRow + 1)}>+</button>
                 </span>
               </div>
               <div className="header-preview">{header.map((c) => cellText(c)).filter(Boolean).join(' · ') || '(prázdny riadok)'}</div>

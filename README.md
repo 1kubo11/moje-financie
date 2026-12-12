@@ -12,7 +12,10 @@ React + Vite, dáta v Supabase (prihlásenie + PostgreSQL s Row Level Security).
 - Rozpočty: mesačný limit ku kategórii, zelená / oranžová (nad 80 %) / červená (nad 100 %)
 - Zoznam pohybov s vyhľadávaním a filtrom (dátum, suma, kategória, typ, peňaženka), úprava a mazanie
 - Tmavý režim, záloha všetkých pohybov do CSV (pre slovenský Excel)
-- **Import výpisov z banky** (Pohyby → ⬆️ Import výpisu): CSV aj Excel (.xlsx), aj staršie exporty vo Windows-1250
+- **Import výpisov z banky** (Pohyby → ⬆️ Import výpisu): PDF, CSV aj Excel (.xlsx), aj staršie exporty vo Windows-1250
+  - PDF: tabuľka sa poskladá podľa stĺpcov hlavičky, popis na viacerých riadkoch sa spojí, opakovaná hlavička a pätičky
+    sa preskočia, dátumy bez roka ("05.12.") dostanú rok z výpisu; PDF chránené heslom sa opýta na heslo.
+    Naskenované PDF (obrázok) prečítať nevie.
   - pri prvom výpise z banky priradíš stĺpce (dátum, suma alebo výdavky/príjmy zvlášť, popis, protistrana), formát sa zapamätá
   - duplicity: pohyby z predchádzajúceho importu sa preskočia, ručne zadané s rovnakou sumou v ten deň sa odškrtnú
   - kategórie sa navrhnú podľa tvojich pravidiel a známych obchodníkov (XTB, Finax, Martec, čerpacie stanice, obchody, energie…)

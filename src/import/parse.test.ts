@@ -94,3 +94,15 @@ describe('triedenie', () => {
     expect(deriveKey('12345', '')).toBe('');
   });
 });
+
+describe('PDF a dátumy bez roka', () => {
+  it('rok z textu výpisu a pokračovanie popisu', () => {
+    const g = [['Kontoauszug 12/2026'], ['Datum', 'Text', 'Debet', 'Kredit'], ['05.12.', 'Kartenzahlung ALDI', '23,45', ''], ['', 'Filiale Muenchen', '', ''], ['04.12.', 'Lohn MARTEC', '', '4.200,00'], ['', 'Stand am 10.12.2026', '', ''], ['', 'Konečný zostatok: 3 000,00 EUR', '', '']];
+    const m = guessMapping(g[1]);
+    expect(detectHeaderRow(g)).toBe(1);
+    const { rows } = mapRows(g, 1, m, { continuation: true });
+    expect(rows.map((r) => [r.date, r.amount])).toEqual([['2026-12-05', -23.45], ['2026-12-04', 4200]]);
+    expect(rows[0].description).toBe('Kartenzahlung ALDI Filiale Muenchen');
+    expect(rows[1].description).toBe('Lohn MARTEC');
+  });
+});

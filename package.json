@@ -1,7 +1,7 @@
 {
   "name": "moje-financie",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host",
@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "read-excel-file": "^9.3.26"
