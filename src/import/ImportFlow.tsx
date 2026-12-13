@@ -9,6 +9,7 @@ import {
   cellText, decodeText, detectHeaderRow, emptyMapping, fingerprints, guessMapping, headerSignature, mapRows, parseCsv,
   type Grid, type Mapping, type ParsedRow,
 } from './parse';
+import { loadHistory } from './history';
 import { linesToColumnGrid, linesToGapGrid, readPdfLines, type PdfLine } from './pdf';
 
 export interface BankProfile {
@@ -35,7 +36,7 @@ interface Item {
 type Step = 'pick' | 'map' | 'review' | 'done';
 type Filter = 'vsetky' | 'bez' | 'mozno' | 'preskocene';
 
-const SOURCE_LABEL: Record<string, string> = { rule: '📌 pravidlo', builtin: '🤖 návrh', learned: '🔁 ako vyššie', manual: '✋ ty' };
+const SOURCE_LABEL: Record<string, string> = { rule: '📌 pravidlo', history: '🧠 ako minule', builtin: '🤖 návrh', learned: '🔁 ako vyššie', manual: '✋ ty' };
 
 export function ImportFlow({ onClose }: { onClose: () => void }) {
   const { categories, catById, bumpTx, toast } = useData();
@@ -224,7 +225,10 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
       if (!rows.length) throw new Error('Vo výpise som nenašiel žiadne pohyby.');
       const hashes = await fingerprints(rows);
       const dates = rows.map((r) => r.date).sort();
-      const existing = await fetchTransactions(dates[0], dates[dates.length - 1]);
+      const [existing, history] = await Promise.all([
+        fetchTransactions(dates[0], dates[dates.length - 1]),
+        loadHistory().catch(() => undefined),
+      ]);
       const known = new Set(existing.map((t) => (t as any).import_hash).filter(Boolean));
       const manual = new Map<string, number>();
       for (const t of existing) {
@@ -233,7 +237,7 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
         manual.set(k, (manual.get(k) || 0) + 1);
       }
       const list: Item[] = rows.map((row, i) => {
-        const s = suggest(row, rules, categories, catById, wallet);
+        const s = suggest(row, rules, categories, catById, wallet, history);
         let dup: Item['dup'] = known.has(hashes[i]) ? 'exact' : null;
         if (!dup) {
           const k = `${row.date}|${row.amount < 0 ? 'vydavok' : 'prijem'}|${Math.abs(row.amount).toFixed(2)}`;

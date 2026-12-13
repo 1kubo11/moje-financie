@@ -87,7 +87,7 @@ export function Settings() {
         <p className="muted small">Prihlásený ako {session.user.email}</p>
         <button className="btn danger block" onClick={() => supabase.auth.signOut()}>Odhlásiť sa</button>
       </section>
-      <p className="muted small center">Moje financie · verzia 0.3</p>
+      <p className="muted small center">Moje financie · verzia 0.4</p>
     </div>
   );
 }

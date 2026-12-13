@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deriveKey, suggest, type Rule } from './categorize';
+import { buildHistory, deriveKey, suggest, type Rule } from './categorize';
 import { detectDelimiter, detectHeaderRow, fingerprints, guessMapping, mapRows, parseAmountCell, parseCsv, parseDateCell, decodeText } from './parse';
 import type { Category } from '../types';
 
@@ -104,5 +104,40 @@ describe('PDF a dátumy bez roka', () => {
     expect(rows.map((r) => [r.date, r.amount])).toEqual([['2026-12-05', -23.45], ['2026-12-04', 4200]]);
     expect(rows[0].description).toBe('Kartenzahlung ALDI Filiale Muenchen');
     expect(rows[1].description).toBe('Lohn MARTEC');
+  });
+});
+
+describe('učenie z histórie', () => {
+  const cat = (id: string, wallet: any, name: string, kind: any = 'vydavok'): Category => ({ id, wallet, kind, name, icon: '', monthly_budget: null, sort: 0 });
+  const cats = [cat('jedlo', 'rodina', 'Jedlo a potraviny'), cat('naradie', 'zivnost', 'Náradie a materiál'), cat('elektro', 'stavba', 'Elektro'), cat('iny', 'rodina', 'Iný príjem', 'prijem')];
+  const byId = new Map(cats.map((c) => [c.id, c]));
+  const hist = buildHistory([
+    { note: 'Platba kartou BAUZENTRUM SCHMIDT 123 Augsburg', counterparty: null, category_id: 'elektro', type: 'vydavok' },
+    { note: 'Platba kartou BAUZENTRUM SCHMIDT 555', counterparty: null, category_id: 'elektro', type: 'vydavok' },
+    { note: 'Kartenzahlung Imbiss Ali Augsburg', counterparty: null, category_id: 'jedlo', type: 'vydavok' },
+    { note: 'Kartenzahlung Backstube Ali Augsburg', counterparty: null, category_id: 'jedlo', type: 'vydavok' },
+  ]);
+  it('rovnaký obchodník ako v minulosti', () => {
+    expect(suggest({ description: 'Platba kartou BAUZENTRUM SCHMIDT 999', counterparty: '', amount: -50 }, [], cats, byId, 'rodina', hist))
+      .toMatchObject({ categoryId: 'elektro', wallet: 'stavba', source: 'history' });
+  });
+  it('podobné slová', () => {
+    expect(suggest({ description: 'Kartenzahlung Kiosk Ali', counterparty: '', amount: -5 }, [], cats, byId, 'rodina', hist).categoryId).toBe('jedlo');
+  });
+  it('pravidlo má prednosť pred históriou, príjem sa nemieša s výdavkom', () => {
+    const rules: Rule[] = [{ id: 'r', pattern: 'bauzentrum', category_id: 'naradie', action: 'category' }];
+    expect(suggest({ description: 'BAUZENTRUM SCHMIDT', counterparty: '', amount: -50 }, rules, cats, byId, 'rodina', hist).categoryId).toBe('naradie');
+    expect(suggest({ description: 'BAUZENTRUM SCHMIDT vratka', counterparty: '', amount: 50 }, [], cats, byId, 'rodina', hist).categoryId).toBeNull();
+  });
+  it('prevod medzi vlastnými účtami sa navrhne neimportovať', () => {
+    expect(suggest({ description: 'Prevod medzi vlastnými účtami', counterparty: '', amount: -500 }, [], cats, byId, 'rodina', hist).skip).toBe(true);
+  });
+  it('rozšírený zoznam obchodníkov', () => {
+    const c2 = [...cats, cat('nafta', 'rodina', 'Auto – nafta'), cat('znafta', 'zivnost', 'Nafta / cestovanie'), cat('pred', 'rodina', 'Predplatné')];
+    const b2 = new Map(c2.map((c) => [c.id, c]));
+    expect(suggest({ description: 'eZnamka 365 dni', counterparty: '', amount: -90 }, [], c2, b2, 'rodina').categoryId).toBe('nafta');
+    expect(suggest({ description: 'WUERTH Filiale', counterparty: '', amount: -90 }, [], c2, b2, 'zivnost').categoryId).toBe('naradie');
+    expect(suggest({ description: 'OPENAI *CHATGPT SUBSCR', counterparty: '', amount: -20 }, [], c2, b2, 'rodina').categoryId).toBe('pred');
+    expect(suggest({ description: 'Kartenzahlung dm-drogerie markt', counterparty: '', amount: -12 }, [], c2, b2, 'rodina').categoryId).toBe('jedlo');
   });
 });

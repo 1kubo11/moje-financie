@@ -7,6 +7,7 @@ import { walletById } from '../types';
 import { suggest, type Rule } from './categorize';
 import { normalize } from './parse';
 import type { BankProfile } from './ImportFlow';
+import { loadHistory } from './history';
 
 /** Nastavenia → pravidlá triedenia a zapamätané banky */
 export function RulesManager() {
@@ -35,31 +36,37 @@ export function RulesManager() {
     load();
   }, []);
 
+  /** Zaradí pohyby bez kategórie: pravidlá → história → známi obchodníci */
   async function applyToUncategorized() {
-    if (!rules?.length) return;
     setApplying(true);
-    const { data, error } = await supabase.from('transactions').select('id, wallet, type, amount, note, counterparty').is('category_id', null).limit(5000);
-    if (error) {
+    try {
+      const [{ data, error }, history] = await Promise.all([
+        supabase.from('transactions').select('id, wallet, type, amount, note, counterparty').is('category_id', null).limit(5000),
+        loadHistory(),
+      ]);
+      if (error) throw error;
+      const byCat = new Map<string, string[]>();
+      for (const t of data as any[]) {
+        const s = suggest(
+          { description: t.note || '', counterparty: t.counterparty || '', amount: t.type === 'vydavok' ? -1 : 1 },
+          rules || [], categories, catById, t.wallet, history,
+        );
+        if (s.categoryId) byCat.set(s.categoryId, [...(byCat.get(s.categoryId) || []), t.id]);
+      }
+      let n = 0;
+      for (const [catId, ids] of byCat) {
+        const c = catById.get(catId)!;
+        const { error: e } = await supabase.from('transactions').update({ category_id: catId, wallet: c.wallet }).in('id', ids);
+        if (!e) n += ids.length;
+      }
+      bumpTx();
+      const left = (data?.length || 0) - n;
+      toast(n ? `Zaradených ${n} pohybov${left ? `, ${left} zostalo bez kategórie` : ''}` : 'Nenašiel som nič, čo by som vedel zaradiť');
+    } catch (e: any) {
+      toast(e.message || String(e));
+    } finally {
       setApplying(false);
-      return toast(error.message);
     }
-    const byCat = new Map<string, string[]>();
-    for (const t of data as any[]) {
-      const s = suggest(
-        { description: t.note || '', counterparty: t.counterparty || '', amount: t.type === 'vydavok' ? -1 : 1 },
-        rules, [], catById, t.wallet,
-      );
-      if (s.source === 'rule' && s.categoryId) byCat.set(s.categoryId, [...(byCat.get(s.categoryId) || []), t.id]);
-    }
-    let n = 0;
-    for (const [catId, ids] of byCat) {
-      const c = catById.get(catId)!;
-      const { error: e } = await supabase.from('transactions').update({ category_id: catId, wallet: c.wallet }).in('id', ids);
-      if (!e) n += ids.length;
-    }
-    setApplying(false);
-    bumpTx();
-    toast(n ? `Zaradených ${n} pohybov` : 'Žiadny pohyb bez kategórie nezodpovedá pravidlám');
   }
 
   async function deleteProfile(p: BankProfile) {
@@ -80,6 +87,9 @@ export function RulesManager() {
               <span className="tx-sub">{rules ? `${rules.length} pravidiel` : 'načítavam…'}</span>
             </span>
             <span className="muted">›</span>
+          </button>
+          <button className="btn block" disabled={applying} onClick={applyToUncategorized} style={{ margin: '8px 0' }}>
+            {applying ? 'Triedim…' : '🪄 Zaradiť pohyby bez kategórie'}
           </button>
           {profiles.map((p) => (
             <div key={p.id} className="tx-row">
@@ -116,11 +126,6 @@ export function RulesManager() {
               );
             })}
           </div>
-          {rules.length > 0 && (
-            <button className="btn block" disabled={applying} onClick={applyToUncategorized}>
-              {applying ? 'Triedim…' : '🔁 Použiť pravidlá na pohyby bez kategórie'}
-            </button>
-          )}
         </Sheet>
       )}
       {editing && (

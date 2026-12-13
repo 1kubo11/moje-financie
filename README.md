@@ -18,7 +18,10 @@ React + Vite, dáta v Supabase (prihlásenie + PostgreSQL s Row Level Security).
     Naskenované PDF (obrázok) prečítať nevie.
   - pri prvom výpise z banky priradíš stĺpce (dátum, suma alebo výdavky/príjmy zvlášť, popis, protistrana), formát sa zapamätá
   - duplicity: pohyby z predchádzajúceho importu sa preskočia, ručne zadané s rovnakou sumou v ten deň sa odškrtnú
-  - kategórie sa navrhnú podľa tvojich pravidiel a známych obchodníkov (XTB, Finax, Martec, čerpacie stanice, obchody, energie…)
+  - kategórie sa navrhnú v poradí: tvoje pravidlá → kam si rovnakého obchodníka zaradil v minulosti → prevody medzi
+    vlastnými účtami (neimportovať) → známi obchodníci (SK aj DE: XTB, Finax, Martec, tankovanie, známky, obchody, drogérie,
+    elektro veľkoobchody, stavebniny, predplatné, energie, hypotéka…) → podobné slová ako v pohyboch, ktoré si už zaradil
+  - Nastavenia → Import výpisov → 🪄 Zaradiť pohyby bez kategórie: pretriedi aj staršie pohyby
   - z tvojich opráv vznikajú pravidlá; nájdeš ich v Nastavenia → Import výpisov → Pravidlá triedenia
 
 **Ako sa počíta „Zostáva“:** príjmy − výdavky − odložené. Pohyby v peňaženke Investície sa nepočítajú
