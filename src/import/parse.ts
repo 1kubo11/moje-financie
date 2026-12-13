@@ -191,20 +191,24 @@ export interface Mapping {
   description: number | null;
   description2: number | null;
   counterparty: number | null;
+  balance?: number | null; // zostatok po pohybe (nepovinné)
+  account?: number | null; // číslo účtu / IBAN protistrany (nepovinné)
   invert: boolean;
 }
 
 export const emptyMapping = (): Mapping => ({
   date: -1, amount: null, debit: null, credit: null,
-  description: null, description2: null, counterparty: null, invert: false,
+  description: null, description2: null, counterparty: null, balance: null, account: null, invert: false,
 });
 
 const GUESS: [keyof Mapping, RegExp][] = [
+  ['balance', /(zostatok|balance|saldo|kontostand|disponibil)/],
   ['date', /^(datum|date|buchungstag|buchungsdatum|datum zauctovania|datum transakcie|datum splatnosti|datum uctovania|zauctovane|valuta|booking date|completed date|started date|datum operacie)/],
-  ['amount', /^(suma|ciastka|amount|betrag|objem|hodnota|suma transakcie|ciastka transakcie|suma v mene uctu)/],
+  ['amount', /^(suma|ciastka|amount|betrag|objem|hodnota|suma transakcie|ciastka transakcie|suma v mene uctu|splatka|vyska splatky)/],
   ['debit', /^(debet|vydaj|vydavky|odchadzajuce|soll|debit|vyber)/],
   ['credit', /^(kredit|prijem|prijmy|prichadzajuce|haben|credit|vklad)/],
-  ['counterparty', /(protistrana|nazov protiuctu|nazov protistrany|prijemca|platitel|obchodnik|counterparty|merchant|empfanger|auftraggeber|beguenstigter|partner|nazov uctu protistrany|meno protistrany)/],
+  ['counterparty', /(protistrana|nazov protiuctu|nazov protistrany|prijemca|platitel|obchodnik|counterparty|merchant|empfanger|auftraggeber|beguenstigter|partner|nazov uctu protistrany|meno protistrany|^nazov$|^meno$|^name$)/],
+  ['account', /(cislo uctu|cislo protiuctu|protiucet|ucet protistrany|iban|kontonummer|account number)/],
   ['description', /(popis|description|ucel|verwendungszweck|sprava pre prijemcu|sprava pre prijimatela|informacia pre prijemcu|poznamka|detail|text|reference|referencia|oznacenie)/],
 ];
 
@@ -238,6 +242,8 @@ export interface ParsedRow {
   amount: number; // so znamienkom: − výdavok, + príjem
   description: string;
   counterparty: string;
+  balance?: number | null;
+  account?: string; // číslo účtu protistrany
 }
 
 /** Najčastejší rok medzi úplnými dátumami v súbore */
@@ -297,7 +303,9 @@ export function mapRows(grid: Grid, headerRow: number, m: Mapping, opts: { conti
     extra = 0;
     const pick = (k: number | null) => (k === null ? '' : cellText(r[k] ?? null).replace(/\s+/g, ' '));
     const description = [pick(m.description), pick(m.description2)].filter(Boolean).join(' · ');
-    rows.push({ index: i, date, amount, description, counterparty: pick(m.counterparty) });
+    const balance = m.balance !== null && m.balance !== undefined ? parseAmountCell(r[m.balance] ?? null) : null;
+    const account = m.account !== null && m.account !== undefined ? pick(m.account) : '';
+    rows.push({ index: i, date, amount, description, counterparty: pick(m.counterparty), balance, ...(account ? { account } : {}) });
   }
   return { rows, errors };
 }

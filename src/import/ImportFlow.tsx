@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { fetchTransactions, lsGet, lsSet, useData } from '../data';
+import { fetchAccounts, fetchTransactions, lsGet, lsSet, useData } from '../data';
+import { AccountEditor } from '../screens/Accounts';
 import { CategoryPicker } from '../components/CategoryPicker';
 import { fmtDate, fmtEur } from '../format';
 import { supabase } from '../supabase';
-import { WALLETS, walletById, type WalletId } from '../types';
+import { ACCOUNT_KINDS, WALLETS, walletById, type Account, type WalletId } from '../types';
 import { deriveKey, suggest, type Rule, type SuggestSource } from './categorize';
 import {
   cellText, decodeText, detectHeaderRow, emptyMapping, fingerprints, guessMapping, headerSignature, mapRows, parseCsv,
   type Grid, type Mapping, type ParsedRow,
 } from './parse';
 import { loadHistory } from './history';
+import { findTransferPair, latestBalance, matchOwnAccount } from './transfers';
 import { linesToColumnGrid, linesToGapGrid, readPdfLines, type PdfLine } from './pdf';
 
 export interface BankProfile {
@@ -19,6 +21,7 @@ export interface BankProfile {
   header_row: number;
   mapping: Mapping;
   default_wallet: WalletId;
+  account_id?: string | null;
 }
 
 interface Item {
@@ -31,6 +34,8 @@ interface Item {
   wallet: WalletId;
   source: SuggestSource;
   skipRule: boolean;
+  transfer: boolean; // prevod medzi mojimi účtami / pohyb na úvere
+  pairId: string | null; // druhá strana prevodu, ktorá už v appke je
 }
 
 type Step = 'pick' | 'map' | 'review' | 'done';
@@ -60,7 +65,11 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
   const [items, setItems] = useState<Item[]>([]);
   const [filter, setFilter] = useState<Filter>('vsetky');
   const [picking, setPicking] = useState<number | null>(null);
-  const [result, setResult] = useState<{ imported: number; dups: number; rulesNew: number; rulesUpd: number } | null>(null);
+  const [result, setResult] = useState<{ imported: number; dups: number; rulesNew: number; rulesUpd: number; transfers: number; balance: string | null } | null>(null);
+  const [accounts, setAccounts] = useState<Account[] | null>(null); // null = tabuľka účtov ešte nie je (03_accounts.sql)
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [newAccount, setNewAccount] = useState(false);
+  const account = accounts?.find((a) => a.id === accountId) ?? null;
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -80,6 +89,7 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
       }
       setProfiles(p.data as BankProfile[]);
       setRules(r.data as Rule[]);
+      setAccounts((await fetchAccounts())?.filter((a) => !a.archived && a.kind !== 'majetok') ?? null);
     })();
   }, []);
 
@@ -140,11 +150,12 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
       const isPdf = !!lines;
       if (known) {
         applyProfile(known, hKnown);
-        await buildReview(g, hKnown, known.mapping, known.default_wallet, isPdf);
+        await buildReview(g, hKnown, known.mapping, known.default_wallet, isPdf, known.account_id ?? null);
         toast(`Rozpoznaný formát: ${known.name}`);
       } else {
         setProfile(null);
         setBankName('');
+        setAccountId(null);
         setHeaderRow(hKnown);
         useMapping(guessMapping(g[hKnown] ?? []));
         setDefaultWallet((lsGet('lastWallet', 'rodina') as WalletId) || 'rodina');
@@ -164,6 +175,7 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
     setHeaderRow(h);
     useMapping({ ...emptyMapping(), ...p.mapping });
     setDefaultWallet(p.default_wallet);
+    setAccountId(p.account_id ?? null);
   }
 
   function useMapping(m: Mapping) {
@@ -194,7 +206,7 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
     if (!preview?.rows.length) return setErr('S týmto priradením nevychádza žiadny pohyb. Skontroluj riadok hlavičky a stĺpce.');
     setErr(null);
     setBusy('Ukladám formát…');
-    const row = {
+    const row: any = {
       name: bankName.trim(),
       header_signature: headerSignature(grid[headerRow]),
       header_row: headerRow,
@@ -202,6 +214,7 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
       default_wallet: defaultWallet,
       updated_at: new Date().toISOString(),
     };
+    if (accounts !== null) row.account_id = accountId;
     const res = profile
       ? await supabase.from('bank_profiles').update(row).eq('id', profile.id).select().single()
       : await supabase.from('bank_profiles').insert(row).select().single();
@@ -212,21 +225,22 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
     const saved = res.data as BankProfile;
     setProfile(saved);
     setProfiles((ps) => [saved, ...ps.filter((p) => p.id !== saved.id)]);
-    await buildReview(grid, headerRow, mapping, defaultWallet, !!pdfLines);
+    await buildReview(grid, headerRow, mapping, defaultWallet, !!pdfLines, accountId);
     setBusy(null);
   }
 
   /* ---------- 3. Kontrola ---------- */
 
-  async function buildReview(g: Grid, h: number, m: Mapping, wallet: WalletId, isPdf: boolean) {
+  async function buildReview(g: Grid, h: number, m: Mapping, wallet: WalletId, isPdf: boolean, accId: string | null) {
     setBusy('Hľadám duplicity a triedim…');
     try {
       const { rows } = mapRows(g, h, m, { continuation: isPdf });
       if (!rows.length) throw new Error('Vo výpise som nenašiel žiadne pohyby.');
       const hashes = await fingerprints(rows);
       const dates = rows.map((r) => r.date).sort();
+      const pad = (d: string, days: number) => new Date(Date.parse(d) + days * 86400000).toISOString().slice(0, 10);
       const [existing, history] = await Promise.all([
-        fetchTransactions(dates[0], dates[dates.length - 1]),
+        fetchTransactions(pad(dates[0], -3), pad(dates[dates.length - 1], 3)),
         loadHistory().catch(() => undefined),
       ]);
       const known = new Set(existing.map((t) => (t as any).import_hash).filter(Boolean));
@@ -236,10 +250,37 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
         const k = `${t.date}|${t.type}|${t.amount.toFixed(2)}`;
         manual.set(k, (manual.get(k) || 0) + 1);
       }
+      const canTransfer = accounts !== null;
+      const acc = accounts?.find((a) => a.id === accId) ?? null;
+      const hypo = categories.find((c) => c.wallet === 'rodina' && c.kind === 'vydavok' && c.name.toLowerCase().startsWith('hypot'));
+      const usedPairs = new Set<string>();
       const list: Item[] = rows.map((row, i) => {
-        const s = suggest(row, rules, categories, catById, wallet, history);
+        let s = suggest(row, rules, categories, catById, wallet, history);
+        let transfer = !!s.transfer;
+        let pairId: string | null = null;
+        if (acc?.kind === 'uver') {
+          // výpis z úveru: pohyby len menia dlh, výdavok je platba z bežného účtu
+          transfer = true;
+          s = { ...s, categoryId: null, skip: false, source: null };
+        } else if (accounts) {
+          const own = matchOwnAccount(row, accounts, accId);
+          if (own?.kind === 'uver' && row.amount < 0 && hypo) {
+            s = { ...s, categoryId: hypo.id, wallet: hypo.wallet, skip: false, source: 'builtin' };
+            transfer = false;
+          } else if (own) transfer = true;
+          if (accId && !(own?.kind === 'uver')) {
+            const pair = findTransferPair(row, existing, accId, usedPairs);
+            if (pair) {
+              usedPairs.add(pair);
+              pairId = pair;
+              transfer = true;
+            }
+          }
+        }
+        if (transfer) s = { ...s, categoryId: null };
+        if (transfer && !canTransfer) s = { ...s, skip: true };
         let dup: Item['dup'] = known.has(hashes[i]) ? 'exact' : null;
-        if (!dup) {
+        if (!dup && !pairId) {
           const k = `${row.date}|${row.amount < 0 ? 'vydavok' : 'prijem'}|${Math.abs(row.amount).toFixed(2)}`;
           const n = manual.get(k) || 0;
           if (n > 0) {
@@ -257,6 +298,8 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
           wallet: s.wallet,
           source: s.source,
           skipRule: s.skip,
+          transfer: transfer && canTransfer,
+          pairId,
         };
       });
       setItems(list);
@@ -273,12 +316,12 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
     setItems((list) => {
       const next = [...list];
       const it = next[i];
-      next[i] = { ...it, categoryId: catId, wallet, source: 'manual', include: it.dup === 'exact' ? false : true };
+      next[i] = { ...it, categoryId: catId, wallet, source: 'manual', include: it.dup === 'exact' ? false : true, transfer: false, pairId: null };
       // rovnaký obchodník v ďalších riadkoch → rovnaká kategória (ak si ich neupravil ručne)
       if (it.key && catId) {
         const kind = it.row.amount < 0;
         next.forEach((o, j) => {
-          if (j !== i && o.key === it.key && o.source !== 'manual' && o.row.amount < 0 === kind && o.dup !== 'exact') {
+          if (j !== i && o.key === it.key && o.source !== 'manual' && !o.transfer && o.row.amount < 0 === kind && o.dup !== 'exact') {
             next[j] = { ...o, categoryId: catId, wallet, source: 'learned' };
           }
         });
@@ -296,7 +339,8 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
       exact: items.length - live.length,
       maybe: live.filter((i) => i.dup === 'maybe').length,
       selected: live.filter((i) => i.include).length,
-      noCat: live.filter((i) => i.include && !i.categoryId).length,
+      noCat: live.filter((i) => i.include && !i.categoryId && !i.transfer).length,
+      transfers: live.filter((i) => i.include && i.transfer).length,
       skipped: live.filter((i) => !i.include).length,
     };
   }, [items]);
@@ -307,7 +351,7 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
         .map((it, i) => ({ it, i }))
         .filter(({ it }) => it.dup !== 'exact')
         .filter(({ it }) =>
-          filter === 'bez' ? it.include && !it.categoryId : filter === 'mozno' ? it.dup === 'maybe' : filter === 'preskocene' ? !it.include : true,
+          filter === 'bez' ? it.include && !it.categoryId && !it.transfer : filter === 'mozno' ? it.dup === 'maybe' : filter === 'preskocene' ? !it.include : true,
         ),
     [items, filter],
   );
@@ -330,6 +374,7 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
         counterparty: i.row.counterparty.slice(0, 120) || null,
         source: 'import',
         import_hash: i.hash,
+        ...(accounts !== null ? { account_id: accountId, is_transfer: i.transfer } : {}),
       }));
       let imported = 0;
       for (let k = 0; k < rows.length; k += 400) {
@@ -348,6 +393,21 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
         }
       }
 
+      // druhá strana prevodu, ktorá už v appke je, sa tiež označí ako prevod
+      const pairIds = chosen.map((i) => i.pairId).filter(Boolean) as string[];
+      if (pairIds.length) await supabase.from('transactions').update({ is_transfer: true, category_id: null }).in('id', pairIds);
+
+      // zostatok účtu podľa stĺpca "zostatok" vo výpise
+      let balance: string | null = null;
+      if (account) {
+        const lb = latestBalance(items.map((i) => i.row));
+        if (lb && lb.date >= account.balance_date) {
+          const b = account.kind === 'uver' ? Math.abs(lb.balance) : lb.balance;
+          const { error } = await supabase.from('accounts').update({ balance: b, balance_date: lb.date }).eq('id', account.id);
+          if (!error) balance = `${account.kind === 'uver' ? 'Zostáva splatiť' : 'Zostatok'} na účte ${account.name}: ${fmtEur(b)} (podľa výpisu k ${fmtDate(lb.date)})`;
+        }
+      }
+
       // učenie: z tvojich opráv vzniknú pravidlá
       const learned = new Map<string, string>();
       for (const i of chosen) if (i.source === 'manual' && i.key && i.categoryId) learned.set(i.key, i.categoryId);
@@ -363,7 +423,7 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
 
       lsSet('lastWallet', defaultWallet);
       bumpTx();
-      setResult({ imported, dups: stats.exact + (chosen.length - imported), rulesNew, rulesUpd });
+      setResult({ imported, dups: stats.exact + (chosen.length - imported), rulesNew, rulesUpd, transfers: stats.transfers, balance });
       setStep('done');
     } catch (e: any) {
       setErr('Import zlyhal: ' + (e.message || String(e)));
@@ -427,7 +487,10 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
               <div className="card">
                 <h3>Zapamätané banky</h3>
                 {profiles.map((p) => (
-                  <div key={p.id} className="tx-sub" style={{ padding: '4px 0' }}>{walletById(p.default_wallet).icon} {p.name}</div>
+                  <div key={p.id} className="tx-sub" style={{ padding: '4px 0' }}>
+                    {walletById(p.default_wallet).icon} {p.name}
+                    {p.account_id && accounts ? ` → ${accounts.find((a) => a.id === p.account_id)?.name ?? ''}` : ''}
+                  </div>
                 ))}
               </div>
             )}
@@ -442,6 +505,20 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
                 <span className="field-label">Názov banky / účtu</span>
                 <input className="input" placeholder="napr. Tatra banka – osobný" value={bankName} maxLength={60} onChange={(e) => setBankName(e.target.value)} />
               </label>
+              {accounts !== null && (
+                <div>
+                  <div className="field-label">Výpis je z účtu</div>
+                  <div className="acc-pick">
+                    {accounts.map((a) => (
+                      <button key={a.id} className={'chip' + (accountId === a.id ? ' on' : '')} onClick={() => { setAccountId(a.id); if (a.kind !== 'uver') setDefaultWallet(a.default_wallet); }}>
+                        {ACCOUNT_KINDS.find((k) => k.id === a.kind)?.icon} {a.name}
+                      </button>
+                    ))}
+                    <button className="chip" onClick={() => setNewAccount(true)}>+ Nový účet</button>
+                  </div>
+                  <p className="muted small" style={{ margin: '6px 0 0' }}>Podľa účtu dopočítam zostatok a spoznám prevody medzi tvojimi účtami.</p>
+                </div>
+              )}
               <div>
                 <div className="field-label">Pohyby z tohto účtu patria do</div>
                 <div className="wallet-pick">
@@ -481,6 +558,8 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
               {colSelect("Popis", mapping.description, (v) => setMapping({ ...mapping, description: v }), true)}
               {colSelect("Ďalší popis / správa", mapping.description2, (v) => setMapping({ ...mapping, description2: v }), true)}
               {colSelect("Protistrana (obchodník, príjemca)", mapping.counterparty, (v) => setMapping({ ...mapping, counterparty: v }), true)}
+              {colSelect('Číslo účtu protistrany (nepovinné)', mapping.account ?? null, (v) => setMapping({ ...mapping, account: v }), true)}
+              {colSelect(account?.kind === 'uver' ? 'Zostatok istiny / dlhu (nepovinné)' : 'Zostatok po pohybe (nepovinné)', mapping.balance ?? null, (v) => setMapping({ ...mapping, balance: v }), true)}
               <label className="check-row">
                 <input type="checkbox" checked={mapping.invert} onChange={(e) => setMapping({ ...mapping, invert: e.target.checked })} />
                 <span>Otočiť znamienko (výdavky sú vo výpise kladné)</span>
@@ -518,10 +597,12 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
             </div>
             {profile && (
               <p className="muted small" style={{ margin: 0 }}>
-                {profile.name} · {fileName} · <button className="link small" onClick={() => setStep('map')}>zmeniť stĺpce</button>
+                {profile.name}{account ? ` → ${account.name}` : ''} · {fileName} · <button className="link small" onClick={() => setStep('map')}>zmeniť stĺpce / účet</button>
               </p>
             )}
             {stats.exact > 0 && <p className="muted small" style={{ margin: 0 }}>{stats.exact} pohybov už v appke je z predchádzajúceho importu, tie preskočím.</p>}
+            {account?.kind === 'uver' && <p className="muted small" style={{ margin: 0 }}>Výpis z úveru: pohyby len menia zostatok dlhu. Do výdavkov sa ráta splátka z tvojho bežného účtu (kategória Hypotéka).</p>}
+            {stats.transfers > 0 && account?.kind !== 'uver' && <p className="muted small" style={{ margin: 0 }}>↔ {stats.transfers} prevodov medzi tvojimi účtami – nepočítajú sa do príjmov ani výdavkov.</p>}
 
             <div className="chips">
               {([['vsetky', `Všetky (${stats.total - stats.exact})`], ['bez', `Bez kategórie (${stats.noCat})`], ['mozno', `Možno zadané ručne (${stats.maybe})`], ['preskocene', `Neimportovať (${stats.skipped})`]] as [Filter, string][]).map(([f, l]) => (
@@ -549,8 +630,13 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
                       </div>
                       {it.dup === 'maybe' && <div className="imp-flag">⚠️ Rovnakú sumu v ten deň už máš zadanú ručne</div>}
                       {it.skipRule && <div className="imp-flag">Pravidlo: neimportovať</div>}
-                      <button className={'imp-cat' + (c ? '' : ' empty')} onClick={() => setPicking(i)}>
-                        {c ? (
+                      <button className={'imp-cat' + (c || it.transfer ? '' : ' empty')} onClick={() => setPicking(i)}>
+                        {it.transfer ? (
+                          <>
+                            <span>{account?.kind === 'uver' ? '🏦 Pohyb na úvere' : '↔ Prevod medzi mojimi účtami'}</span>
+                            <span className="imp-src">{it.pairId ? '🔗 spárované' : it.source ? SOURCE_LABEL[it.source] : ''}</span>
+                          </>
+                        ) : c ? (
                           <>
                             <span>{walletById(c.wallet).icon} {c.icon} {c.name}</span>
                             {it.source && <span className="imp-src">{SOURCE_LABEL[it.source]}</span>}
@@ -572,6 +658,8 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
             <div className="done-icon">✅</div>
             <h3>Importovaných {result.imported} pohybov</h3>
             {result.dups > 0 && <p className="muted">{result.dups} duplicít som preskočil.</p>}
+            {result.transfers > 0 && <p className="muted">↔ {result.transfers} prevodov medzi účtami sa nepočíta do príjmov ani výdavkov.</p>}
+            {result.balance ? <p><b>{result.balance}</b></p> : accountId ? <p className="muted">Zostatok účtu si môžeš skontrolovať v záložke Účty.</p> : null}
             {result.rulesNew + result.rulesUpd > 0 && (
               <p className="muted">
                 Naučil som sa {result.rulesNew + result.rulesUpd} {result.rulesNew + result.rulesUpd === 1 ? 'pravidlo' : 'pravidiel'} z tvojich opráv.
@@ -600,6 +688,20 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
         <div className="busy-overlay"><div className="spinner" /><p>{busy}</p></div>
       )}
 
+      {newAccount && (
+        <AccountEditor
+          acc={null}
+          presetName={bankName}
+          onClose={() => setNewAccount(false)}
+          onSaved={(a) => {
+            setNewAccount(false);
+            setAccounts((l) => [...(l || []), a]);
+            setAccountId(a.id);
+            if (a.kind !== 'uver') setDefaultWallet(a.default_wallet);
+          }}
+        />
+      )}
+
       {picked && picking !== null && (
         <CategoryPicker
           kind={picked.row.amount < 0 ? 'vydavok' : 'prijem'}
@@ -612,6 +714,9 @@ export function ImportFlow({ onClose }: { onClose: () => void }) {
             setPicking(null);
           }}
           extra={[
+            ...(accounts !== null
+              ? [{ label: '↔ Prevod medzi mojimi účtami', onClick: () => { setItems((l) => l.map((it, j) => (j === picking ? { ...it, transfer: true, categoryId: null, source: 'manual' as const, include: true } : it))); setPicking(null); } }]
+              : []),
             { label: 'Bez kategórie', onClick: () => { setCategory(picking, null, defaultWallet); setPicking(null); } },
             { label: '🚫 Neimportovať tento pohyb', onClick: () => { setItems((l) => l.map((it, j) => (j === picking ? { ...it, include: false } : it))); setPicking(null); } },
           ]}

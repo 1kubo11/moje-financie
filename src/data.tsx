@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './supabase';
-import type { Category, Transaction, TxType, WalletId } from './types';
+import type { Account, Category, Transaction, TxType, WalletId } from './types';
 
 interface DataCtx {
   session: Session;
@@ -29,6 +29,31 @@ export function normCategory(r: any): Category {
 }
 export function normTx(r: any): Transaction {
   return { ...r, amount: Number(r.amount) };
+}
+export function normAccount(r: any): Account {
+  const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+  return { ...r, balance: Number(r.balance), monthly_payment: n(r.monthly_payment), interest_rate: n(r.interest_rate), original_amount: n(r.original_amount) };
+}
+
+/** Načíta účty; ak tabuľka ešte neexistuje (nespustený 03_accounts.sql), vráti null */
+export async function fetchAccounts(): Promise<Account[] | null> {
+  const { data, error } = await supabase.from('accounts').select('*').order('sort').order('created_at');
+  if (error) return null;
+  return data.map(normAccount);
+}
+
+/**
+ * Aktuálny zostatok účtu = známy zostatok k dátumu + pohyby po tomto dátume.
+ * Pri úvere je zostatok dlh: platba na úver (príjem na úverovom účte) dlh znižuje.
+ */
+export function accountBalance(a: Account, txs: Pick<Transaction, 'account_id' | 'date' | 'type' | 'amount'>[]): number {
+  let b = a.balance;
+  for (const t of txs) {
+    if (t.account_id !== a.id || t.date <= a.balance_date) continue;
+    const signed = t.type === 'prijem' ? t.amount : -t.amount;
+    b += a.kind === 'uver' ? -signed : signed;
+  }
+  return Math.round(b * 100) / 100;
 }
 
 export function DataProvider({ session, children, toast }: { session: Session; children: ReactNode; toast: (m: string) => void }) {
@@ -137,6 +162,7 @@ export interface Totals {
 export function computeTotals(txs: Transaction[]): Totals {
   let income = 0, expense = 0, saved = 0;
   for (const t of txs) {
+    if (t.is_transfer) continue;
     if (t.wallet === 'investicie') saved += t.type === 'vydavok' ? t.amount : -t.amount;
     else if (t.type === 'prijem') income += t.amount;
     else expense += t.amount;
@@ -149,7 +175,7 @@ export function computeTotals(txs: Transaction[]): Totals {
 export function sumByCategory(txs: Transaction[], type: TxType = 'vydavok'): Map<string | null, number> {
   const m = new Map<string | null, number>();
   for (const t of txs) {
-    if (t.type !== type) continue;
+    if (t.type !== type || t.is_transfer) continue;
     m.set(t.category_id, (m.get(t.category_id) || 0) + t.amount);
   }
   return m;

@@ -60,8 +60,8 @@ export function Transactions({ wallet, setWallet, onEdit, onImport }: {
     return [...m.entries()];
   }, [filtered]);
 
-  const sumIn = (filtered || []).filter((t) => t.type === 'prijem').reduce((a, t) => a + t.amount, 0);
-  const sumOut = (filtered || []).filter((t) => t.type === 'vydavok').reduce((a, t) => a + t.amount, 0);
+  const sumIn = (filtered || []).filter((t) => t.type === 'prijem' && !t.is_transfer).reduce((a, t) => a + t.amount, 0);
+  const sumOut = (filtered || []).filter((t) => t.type === 'vydavok' && !t.is_transfer).reduce((a, t) => a + t.amount, 0);
   const catOptions = categories.filter((c) => wallet === 'spolu' || c.wallet === wallet);
   const activeFilters = [type, cat, minA, maxA].filter(Boolean).length;
 

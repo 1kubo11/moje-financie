@@ -9,14 +9,16 @@ import { Dashboard } from './screens/Dashboard';
 import { Transactions } from './screens/Transactions';
 import { Budgets } from './screens/Budgets';
 import { Settings } from './screens/Settings';
+import { Accounts } from './screens/Accounts';
 import { AddTransaction } from './components/AddTransaction';
 import { ImportFlow } from './import/ImportFlow';
 
-type Tab = 'domov' | 'pohyby' | 'rozpocty' | 'nastavenia';
+type Tab = 'domov' | 'pohyby' | 'ucty' | 'rozpocty' | 'nastavenia';
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'domov', label: 'Domov', icon: '🏠' },
   { id: 'pohyby', label: 'Pohyby', icon: '📋' },
+  { id: 'ucty', label: 'Účty', icon: '🏦' },
   { id: 'rozpocty', label: 'Rozpočty', icon: '🎯' },
   { id: 'nastavenia', label: 'Nastavenia', icon: '⚙️' },
 ];
@@ -78,10 +80,11 @@ function Main() {
         )}
         {tab === 'pohyby' && <Transactions wallet={wallet} setWallet={setWallet} onEdit={setEditing} onImport={() => setImporting(true)} />}
         {tab === 'rozpocty' && <Budgets month={month} setMonth={setMonth} wallet={wallet} setWallet={setWallet} />}
+        {tab === 'ucty' && <Accounts />}
         {tab === 'nastavenia' && <Settings />}
       </main>
 
-      {tab !== 'nastavenia' && (
+      {tab !== 'nastavenia' && tab !== 'ucty' && (
         <button className="fab" onClick={() => setAdding(true)} aria-label="Pridať pohyb">+</button>
       )}
 

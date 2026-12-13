@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { fetchTransactions, lsGet, lsSet, useData } from '../data';
+import { fetchAccounts, fetchTransactions, lsGet, lsSet, useData } from '../data';
 import { Sheet } from '../components/Sheet';
 import { WalletChips } from '../components/WalletChips';
 import { fmtDate, todayIso } from '../format';
@@ -26,12 +26,13 @@ export function Settings() {
       const txs = await fetchTransactions('1900-01-01', '2999-12-31');
       const { data: cats } = await supabase.from('categories').select('*');
       const byId = new Map((cats || []).map((c: Category) => [c.id, c]));
+      const accNames = new Map((await fetchAccounts() || []).map((a) => [a.id, a.name]));
       const esc = (v: unknown) => {
         const s = v === null || v === undefined ? '' : String(v);
         return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
       };
       const rows = [
-        ['Dátum', 'Peňaženka', 'Typ', 'Kategória', 'Suma (EUR)', 'Poznámka', 'Protistrana', 'Zdroj'],
+        ['Dátum', 'Peňaženka', 'Typ', 'Kategória', 'Suma (EUR)', 'Poznámka', 'Protistrana', 'Zdroj', 'Účet', 'Prevod'],
         ...txs.map((t) => [
           fmtDate(t.date),
           walletById(t.wallet).name,
@@ -41,6 +42,8 @@ export function Settings() {
           t.note,
           t.counterparty,
           t.source,
+          t.account_id ? accNames.get(t.account_id) ?? '' : '',
+          t.is_transfer ? 'áno' : '',
         ]),
       ];
       // bodkočiarka + BOM, aby to slovenský Excel otvoril správne
@@ -87,7 +90,7 @@ export function Settings() {
         <p className="muted small">Prihlásený ako {session.user.email}</p>
         <button className="btn danger block" onClick={() => supabase.auth.signOut()}>Odhlásiť sa</button>
       </section>
-      <p className="muted small center">Moje financie · verzia 0.4</p>
+      <p className="muted small center">Moje financie · verzia 0.5</p>
     </div>
   );
 }

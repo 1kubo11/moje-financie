@@ -1,8 +1,8 @@
 import { useMemo, useRef, useState, useEffect } from 'react';
-import { getRecentCategoryIds, lsGet, lsSet, pushRecentCategory, useData } from '../data';
+import { fetchAccounts, getRecentCategoryIds, lsGet, lsSet, pushRecentCategory, useData } from '../data';
 import { fmtEur, parseAmount, todayIso } from '../format';
 import { supabase } from '../supabase';
-import { WALLETS, type Transaction, type TxType, type WalletId } from '../types';
+import { WALLETS, type Account, type Transaction, type TxType, type WalletId } from '../types';
 import { DateField } from './DateField';
 import { Sheet } from './Sheet';
 
@@ -17,6 +17,13 @@ export function AddTransaction({ onClose, editing }: { onClose: () => void; edit
   const [showNote, setShowNote] = useState(Boolean(editing?.note));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accountId, setAccountId] = useState<string | null>(editing?.account_id ?? null);
+  const [transfer, setTransfer] = useState<boolean>(Boolean(editing?.is_transfer));
+
+  useEffect(() => {
+    fetchAccounts().then((a) => setAccounts((a || []).filter((x) => x.kind !== 'majetok' && (!x.archived || x.id === editing?.account_id))));
+  }, [editing]);
   const amountRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -45,7 +52,7 @@ export function AddTransaction({ onClose, editing }: { onClose: () => void; edit
   }, [cats, categoryId]);
 
   const parsed = parseAmount(amount);
-  const valid = parsed > 0 && categoryId !== null && Boolean(date);
+  const valid = parsed > 0 && (categoryId !== null || transfer) && Boolean(date);
 
   async function save() {
     if (!valid) {
@@ -61,6 +68,7 @@ export function AddTransaction({ onClose, editing }: { onClose: () => void; edit
       date,
       category_id: categoryId,
       note: note.trim() || null,
+      ...(accounts.length ? { account_id: accountId, is_transfer: transfer && !categoryId } : {}),
     };
     const res = editing
       ? await supabase.from('transactions').update(row).eq('id', editing.id).select().single()
@@ -70,7 +78,7 @@ export function AddTransaction({ onClose, editing }: { onClose: () => void; edit
       setErr('Nepodarilo sa uložiť: ' + res.error.message);
       return;
     }
-    pushRecentCategory(categoryId!);
+    if (categoryId) pushRecentCategory(categoryId);
     lsSet('lastWallet', wallet);
     bumpTx();
     toast(editing ? 'Zmeny uložené' : `Uložené: ${type === 'prijem' ? '+' : '−'}${fmtEur(parsed)}`);
@@ -128,7 +136,7 @@ export function AddTransaction({ onClose, editing }: { onClose: () => void; edit
           <button
             key={c.id}
             className={'cat-btn' + (categoryId === c.id ? ' on' : '') + (i === recentCount && recentCount > 0 ? ' break' : '')}
-            onClick={() => setCategoryId(c.id)}
+            onClick={() => { setCategoryId(c.id); setTransfer(false); }}
           >
             <span className="cat-icon">{c.icon}</span>
             <span className="cat-name">{c.name}</span>
@@ -136,6 +144,21 @@ export function AddTransaction({ onClose, editing }: { onClose: () => void; edit
         ))}
         {cats.length === 0 && <p className="muted small">V tejto peňaženke nie sú kategórie pre tento typ. Pridaj ich v Nastaveniach.</p>}
       </div>
+
+      {accounts.length > 0 && (
+        <>
+          <div className="field-label">Účet (nepovinné)</div>
+          <div className="acc-pick">
+            <button className={'chip small' + (!accountId ? ' on' : '')} onClick={() => setAccountId(null)}>Žiadny / hotovosť</button>
+            {accounts.map((a) => (
+              <button key={a.id} className={'chip small' + (accountId === a.id ? ' on' : '')} onClick={() => setAccountId(a.id)}>{a.name}</button>
+            ))}
+          </div>
+          <button className={'chip small' + (transfer ? ' on' : '')} style={{ alignSelf: 'flex-start' }} onClick={() => { const t = !transfer; setTransfer(t); if (t) setCategoryId(null); }}>
+            ↔ Prevod medzi mojimi účtami
+          </button>
+        </>
+      )}
 
       <div className="row-2">
         <DateField value={date} onChange={setDate} />

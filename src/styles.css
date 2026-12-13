@@ -191,8 +191,8 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .budget-total { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 
 /* ---------- Spodný panel a + ---------- */
-.bottom-nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: grid; grid-template-columns: repeat(4, 1fr); background: var(--card); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); }
-.bottom-nav button { height: var(--nav-h); border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.bottom-nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--card); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); }
+.bottom-nav button { min-width: 0; height: var(--nav-h); border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .bottom-nav button.on { color: var(--primary); }
 .nav-icon { font-size: 22px; filter: grayscale(1); opacity: 0.7; }
 .bottom-nav button.on .nav-icon { filter: none; opacity: 1; }
@@ -284,3 +284,19 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .done-card { text-align: center; display: flex; flex-direction: column; gap: 10px; }
 .done-card p { margin: 0; }
 .done-icon { font-size: 48px; }
+
+/* Účty */
+.acc-pick { display: flex; flex-wrap: wrap; gap: 8px; }
+.kind-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.loan-card { display: flex; flex-direction: column; gap: 6px; width: 100%; text-align: left; border: 1px solid var(--border); background: var(--bg); border-radius: 14px; padding: 12px; margin-top: 8px; color: inherit; }
+.loan-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.loan-facts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 12px; font-size: 14px; }
+.loan-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.avg-list { list-style: none; margin: 0; padding: 0; }
+.avg-list li { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.avg-list li.sum { border-bottom: 0; font-size: 17px; }
+.hypo-box { margin-top: 10px; padding: 12px; border-radius: 12px; font-size: 15px; border: 1px solid var(--border); }
+.hypo-box.ok { background: rgba(22, 163, 74, 0.12); border-color: rgba(22, 163, 74, 0.4); }
+.hypo-box.warn { background: rgba(234, 88, 12, 0.12); border-color: rgba(234, 88, 12, 0.4); }
+.hypo-box.over { background: rgba(220, 38, 38, 0.12); border-color: rgba(220, 38, 38, 0.4); }
+.tx-amount.muted { color: var(--muted); }

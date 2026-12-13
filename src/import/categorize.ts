@@ -14,6 +14,7 @@ export interface Suggestion {
   categoryId: string | null;
   wallet: WalletId;
   skip: boolean;
+  transfer?: boolean; // prevod medzi vlastnými účtami
   source: SuggestSource;
   ruleId?: string;
 }
@@ -75,6 +76,7 @@ const BUILTINS: Builtin[] = [
     target: { rodina: 'Predplatné' },
   },
   { kind: 'vydavok', kw: ['orange', 'telekom', 'o2', '4ka', 'vodafone', 'swan', 'aldi talk', 'congstar', 'lebara', 'lycamobile', 'fonic'], target: { zivnost: 'Telefón' } },
+  { kind: 'vydavok', kw: ['hypotek*', 'hypo uver', 'hypoteka', 'splatka uveru', 'splatka hypo*', 'uver na byvanie', 'csob hypo*'], target: { rodina: 'Hypotéka' } },
   {
     kind: 'vydavok',
     kw: ['zse', 'spp', 'vse', 'sse', 'stredoslovenska energetika', 'vychodoslovenska energetika', 'zapadoslovenska energetika', 'vodarensk*', 'vodaren*', 'elektrina',
@@ -95,7 +97,7 @@ const BUILTINS: Builtin[] = [
   { kind: 'vydavok', kw: ['vyber z bankomatu', 'vyber hotovosti', 'bankomat', 'atm', 'bargeld', 'geldautomat', 'cash withdrawal'], target: { rodina: 'Iné' } },
 ];
 
-/** Prevody medzi vlastnými účtami – navrhnem neimportovať, aby sa nezapočítali dvakrát */
+/** Prevody medzi vlastnými účtami – importujú sa ako prevod (nepočítajú sa do príjmov a výdavkov) */
 const OWN_TRANSFER = ['medzi vlastnymi ucty*', 'medzi vlastnymi uctami', 'vlastny ucet', 'na vlastny ucet', 'z vlastneho uctu', 'prevod medzi uctami', 'eigene konto', 'eigenes konto', 'umbuchung', 'own account'];
 
 
@@ -140,7 +142,7 @@ export function suggest(
   }
 
   // 3. prevody medzi vlastnými účtami
-  if (OWN_TRANSFER.some((k) => builtinHit(h, k))) return { ...none, skip: true, source: 'builtin' };
+  if (OWN_TRANSFER.some((k) => builtinHit(h, k))) return { ...none, transfer: true, source: 'builtin' };
 
   // 4. známi obchodníci
   for (const b of BUILTINS) {

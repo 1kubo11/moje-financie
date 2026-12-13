@@ -129,8 +129,8 @@ describe('učenie z histórie', () => {
     expect(suggest({ description: 'BAUZENTRUM SCHMIDT', counterparty: '', amount: -50 }, rules, cats, byId, 'rodina', hist).categoryId).toBe('naradie');
     expect(suggest({ description: 'BAUZENTRUM SCHMIDT vratka', counterparty: '', amount: 50 }, [], cats, byId, 'rodina', hist).categoryId).toBeNull();
   });
-  it('prevod medzi vlastnými účtami sa navrhne neimportovať', () => {
-    expect(suggest({ description: 'Prevod medzi vlastnými účtami', counterparty: '', amount: -500 }, [], cats, byId, 'rodina', hist).skip).toBe(true);
+  it('prevod medzi vlastnými účtami sa rozpozná', () => {
+    expect(suggest({ description: 'Prevod medzi vlastnými účtami', counterparty: '', amount: -500 }, [], cats, byId, 'rodina', hist).transfer).toBe(true);
   });
   it('rozšírený zoznam obchodníkov', () => {
     const c2 = [...cats, cat('nafta', 'rodina', 'Auto – nafta'), cat('znafta', 'zivnost', 'Nafta / cestovanie'), cat('pred', 'rodina', 'Predplatné')];
@@ -139,5 +139,47 @@ describe('učenie z histórie', () => {
     expect(suggest({ description: 'WUERTH Filiale', counterparty: '', amount: -90 }, [], c2, b2, 'zivnost').categoryId).toBe('naradie');
     expect(suggest({ description: 'OPENAI *CHATGPT SUBSCR', counterparty: '', amount: -20 }, [], c2, b2, 'rodina').categoryId).toBe('pred');
     expect(suggest({ description: 'Kartenzahlung dm-drogerie markt', counterparty: '', amount: -12 }, [], c2, b2, 'rodina').categoryId).toBe('jedlo');
+  });
+});
+
+describe('mBank CSV', () => {
+  it('hlavička s # a zostatok po transakcii', () => {
+    const csv = 'mBank S.A.;\n#Klient;Ján\n\n#Dátum uskutočnenia transakcie;#Dátum zaúčtovania transakcie;#Popis transakcie;#Platiteľ/Príjemca;#Číslo účtu platiteľa/príjemcu;#KS;#VS;#ŠS;#Suma transakcie;#Účtovný zostatok po transakcii;\n05.12.2026;05.12.2026;PLATBA KARTOU;SHELL;;;;;-50,00;1 950,00;\n04.12.2026;04.12.2026;PRÍCHODZIA PLATBA;MARTEC SK;SK1234;;;;4 000,00;2 000,00;\n';
+    const g = parseCsv(csv);
+    const h = detectHeaderRow(g);
+    expect(h).toBe(2);
+    const m = guessMapping(g[h]);
+    expect([m.date, m.description, m.counterparty, m.amount, m.balance]).toEqual([0, 2, 3, 8, 9]);
+    const { rows } = mapRows(g, h, m);
+    expect(rows[0]).toMatchObject({ amount: -50, balance: 1950, counterparty: 'SHELL' });
+    expect(m.account).toBe(4);
+    expect(rows[1].account).toBe('SK1234');
+  });
+  it('stĺpce Názov a Číslo účtu', () => {
+    const g = parseCsv('#Dátum operácie;#Popis operácie;#Názov;#Číslo účtu;#Suma;#Zostatok po operácii;\n08.12.2026;ODCHODZIA PLATBA;Hypoteka;SK7575000000004001234567;-780,00;4 605,80;\n');
+    const m = guessMapping(g[detectHeaderRow(g)]);
+    expect([m.date, m.description, m.counterparty, m.account, m.amount, m.balance]).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+});
+
+describe('účty a prevody', async () => {
+  const { matchOwnAccount, findTransferPair, latestBalance } = await import('./transfers');
+  const acc = (id: string, iban: string | null, kind: any = 'bezny') => ({ id, iban, kind, name: id } as any);
+  const row = (description: string, amount: number, date = '2026-12-05', balance: number | null = null) => ({ index: 0, date, amount, description, counterparty: '', balance });
+  it('IBAN alebo číslo účtu v popise', () => {
+    const accs = [acc('a1', 'SK31 1100 0000 0029 1234 5678'), acc('hypo', 'SK12 7500 0000 0040 0012 3456', 'uver')];
+    expect(matchOwnAccount(row('Prevod na SK3111000000002912345678', -100), accs, 'a2')?.id).toBe('a1');
+    expect(matchOwnAccount(row('Splátka 4000123456/7500', -650), accs, 'a2')?.id).toBe('hypo');
+    expect(matchOwnAccount(row('Platba kartou', -5), accs, 'a2')).toBeNull();
+  });
+  it('párovanie prevodu s druhým účtom', () => {
+    const ex = [{ id: 't1', account_id: 'a1', type: 'prijem', amount: 200, date: '2026-12-06' }] as any;
+    expect(findTransferPair(row('x', -200), ex, 'a2', new Set())).toBe('t1');
+    expect(findTransferPair(row('x', -200), ex, 'a1', new Set())).toBeNull();
+    expect(findTransferPair(row('x', -201), ex, 'a2', new Set())).toBeNull();
+  });
+  it('posledný zostatok z výpisu', () => {
+    expect(latestBalance([row('a', -1, '2026-12-05', 950), row('b', -1, '2026-12-05', 951), row('c', 1, '2026-12-01', 900)])).toEqual({ balance: 950, date: '2026-12-05' });
+    expect(latestBalance([row('c', 1, '2026-12-01', 900), row('a', -1, '2026-12-05', 950), row('b', -1, '2026-12-05', 951)])).toEqual({ balance: 951, date: '2026-12-05' });
   });
 });
